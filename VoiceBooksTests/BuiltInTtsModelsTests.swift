@@ -56,19 +56,40 @@ final class BuiltInTtsModelsTests: XCTestCase {
         XCTAssertFalse(TtsAssetResolver.isModelLayoutValid(dir, modelType: "matcha"))
     }
 
-    func testAuxiliarySourceURLUsesMirrorWhenConfigured() {
+    func testEveryModelHasDomesticMirrorSources() {
+        XCTAssertFalse(BuiltInTtsModels.mirrorPrefixes.isEmpty)
+        for model in BuiltInTtsModels.models {
+            let mirrors = BuiltInTtsModels.mirrorUrls(for: model.id)
+            XCTAssertEqual(mirrors.count, BuiltInTtsModels.mirrorPrefixes.count,
+                           "unexpected mirror count for \(model.id)")
+            for mirror in mirrors {
+                XCTAssertTrue(mirror.hasSuffix(model.downloadUrl),
+                              "mirror \(mirror) should wrap \(model.downloadUrl)")
+            }
+            XCTAssertTrue(mirrors.contains("https://gh-proxy.com/\(model.downloadUrl)"))
+        }
+    }
+
+    func testAuxiliaryMirrorURLsWrapSourceURL() {
         let aux = TtsAuxiliaryFile(
             url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-16khz-univ.onnx",
             relativePath: "vocos-16khz-univ.onnx")
 
-        XCTAssertEqual(TtsRepository.auxiliarySourceURL(aux, mirrorBaseUrl: nil), aux.url)
-        XCTAssertEqual(TtsRepository.auxiliarySourceURL(aux, mirrorBaseUrl: "   "), aux.url)
-        XCTAssertEqual(
-            TtsRepository.auxiliarySourceURL(aux, mirrorBaseUrl: "https://www.galaxyrover.com/mirrors"),
-            "https://www.galaxyrover.com/mirrors/vocos-16khz-univ.onnx")
-        XCTAssertEqual(
-            TtsRepository.auxiliarySourceURL(aux, mirrorBaseUrl: "https://www.galaxyrover.com/mirrors/"),
-            "https://www.galaxyrover.com/mirrors/vocos-16khz-univ.onnx")
+        let mirrors = BuiltInTtsModels.mirrorUrls(for: aux)
+        XCTAssertEqual(mirrors.count, BuiltInTtsModels.mirrorPrefixes.count)
+        XCTAssertTrue(mirrors.contains("https://gh-proxy.com/\(aux.url)"))
+        XCTAssertTrue(BuiltInTtsModels.mirrorUrls(from: "").isEmpty)
+    }
+
+    func testMatchaAuxiliaryHasMirrorSources() {
+        guard let info = BuiltInTtsModels.info(for: "matcha-icefall-zh-en") else {
+            return XCTFail("missing matcha entry")
+        }
+        for aux in info.auxiliaryFiles {
+            XCTAssertEqual(
+                BuiltInTtsModels.mirrorUrls(for: aux).count,
+                BuiltInTtsModels.mirrorPrefixes.count)
+        }
     }
 
     private func makeMatchaDir(includeVocoder: Bool) throws -> URL {

@@ -135,27 +135,23 @@ actor TtsRepository {
         let auxiliaryFiles = info?.auxiliaryFiles ?? []
         let hasAuxiliary = !auxiliaryFiles.isEmpty
 
-        let url: String
         let result: TtsModelDownloadResult
         if let base = info?.fileBaseUrl, !(info?.files.isEmpty ?? true) {
-            result = await downloader.downloadFiles(
-                baseUrl: base, files: info?.files ?? [], targetDir: targetDir, onProgress: onProgress
+            let bases = useMirror ? BuiltInTtsModels.mirrorFileBaseUrls(for: modelId) : [base]
+            result = await downloadFilesFromSources(
+                bases: bases, files: info?.files ?? [], targetDir: targetDir, onProgress: onProgress
             )
         } else {
-            if useMirror {
-                let base = AppSettings.ttsMirrorBaseUrl.trimmed
-                guard !base.isEmpty else {
-                    try? await ttsStore.updateDownloadState(modelId, state: .failed, localPath: nil, error: "未配置镜像地址")
-                    return .failure("未配置镜像地址")
-                }
-                let normalized = base.hasSuffix("/") ? String(base.dropLast()) : base
-                url = "\(normalized)/\(modelId).tar.bz2"
-            } else {
-                url = model.downloadUrl
+            let urls = useMirror ? BuiltInTtsModels.mirrorUrls(for: modelId) : [model.downloadUrl]
+            guard !urls.isEmpty else {
+                let error = useMirror ? "该模型暂无国内镜像下载源" : "模型下载地址无效"
+                try? await ttsStore.updateDownloadState(modelId, state: .failed, localPath: nil, error: error)
+                return .failure(error)
             }
             let archiveProgress: (Float) -> Void = hasAuxiliary ? { onProgress($0 * 0.85) } : onProgress
-            result = await downloader.downloadAndExtract(
-                url: url, targetDir: targetDir, onProgress: archiveProgress
+            result = await downloadArchiveFromSources(
+                modelId: modelId, urls: urls, targetDir: targetDir,
+                useMirror: useMirror, onProgress: archiveProgress
             )
         }
         if case .failure(let message) = result {
@@ -165,16 +161,17 @@ actor TtsRepository {
         }
 
         if hasAuxiliary {
-            let mirrorBaseUrl = useMirror ? AppSettings.ttsMirrorBaseUrl : nil
             let total = Float(auxiliaryFiles.count)
             for (index, aux) in auxiliaryFiles.enumerated() {
                 let destination = targetDir.appendingPathComponent(aux.relativePath)
-                let sourceURL = Self.auxiliarySourceURL(aux, mirrorBaseUrl: mirrorBaseUrl)
+                let urls = useMirror
+                    ? BuiltInTtsModels.mirrorUrls(for: aux)
+                    : [aux.url]
                 let auxProgress: (Float) -> Void = { fraction in
                     onProgress(0.85 + (Float(index) + fraction) / total * 0.15)
                 }
-                let auxResult = await downloader.downloadFile(
-                    url: sourceURL, to: destination, onProgress: auxProgress
+                let auxResult = await downloadFileFromSources(
+                    urls: urls, to: destination, onProgress: auxProgress
                 )
                 if case .failure(let message) = auxResult {
                     cleanupPartialDownload(modelId)
@@ -195,15 +192,67 @@ actor TtsRepository {
         return .failure(error)
     }
 
-    /// Resolves the download URL for an auxiliary model file. When a mirror base
-    /// URL is configured, auxiliary files are expected to be served flat under
-    /// it by their filename (e.g. `<mirror>/vocos-16khz-univ.onnx`).
-    nonisolated static func auxiliarySourceURL(_ aux: TtsAuxiliaryFile, mirrorBaseUrl: String?) -> String {
-        let trimmed = mirrorBaseUrl?.trimmed ?? ""
-        guard !trimmed.isEmpty else { return aux.url }
-        let base = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
-        let filename = aux.relativePath.split(separator: "/").last.map(String.init) ?? aux.relativePath
-        return "\(base)/\(filename)"
+    /// Downloads the model archive, trying each source in order and cleaning up
+    /// any partial download between attempts.
+    private func downloadArchiveFromSources(
+        modelId: String,
+        urls: [String],
+        targetDir: URL,
+        useMirror: Bool,
+        onProgress: @escaping (Float) -> Void
+    ) async -> TtsModelDownloadResult {
+        var lastError = "下载失败"
+        for url in urls {
+            cleanupPartialDownload(modelId)
+            Paths.createIfNeeded(targetDir)
+            let result = await downloader.downloadAndExtract(
+                url: url, targetDir: targetDir, onProgress: onProgress
+            )
+            if result.isSuccess { return result }
+            lastError = result.message ?? "下载失败"
+        }
+        if useMirror, urls.count > 1 {
+            return .failure("国内镜像下载失败（已尝试 \(urls.count) 个源）：\(lastError)")
+        }
+        return .failure(lastError)
+    }
+
+    /// Downloads a file-based model from each mirror base URL in order.
+    private func downloadFilesFromSources(
+        bases: [String],
+        files: [String],
+        targetDir: URL,
+        onProgress: @escaping (Float) -> Void
+    ) async -> TtsModelDownloadResult {
+        var lastError = "下载失败"
+        for base in bases {
+            try? FileManager.default.removeItem(at: targetDir)
+            Paths.createIfNeeded(targetDir)
+            let result = await downloader.downloadFiles(
+                baseUrl: base, files: files, targetDir: targetDir, onProgress: onProgress
+            )
+            if result.isSuccess { return result }
+            lastError = result.message ?? "下载失败"
+        }
+        return .failure(lastError)
+    }
+
+    /// Downloads an auxiliary file from each source in order.
+    private func downloadFileFromSources(
+        urls: [String],
+        to destination: URL,
+        onProgress: @escaping (Float) -> Void
+    ) async -> TtsModelDownloadResult {
+        var lastError = "下载失败"
+        for url in urls {
+            try? FileManager.default.removeItem(at: destination)
+            let result = await downloader.downloadFile(
+                url: url, to: destination, onProgress: onProgress
+            )
+            if result.isSuccess { return result }
+            lastError = result.message ?? "下载失败"
+        }
+        return .failure(lastError)
     }
 
     func recoverInterruptedDownloads() async {

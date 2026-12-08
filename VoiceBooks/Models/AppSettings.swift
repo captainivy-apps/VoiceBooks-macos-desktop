@@ -15,7 +15,6 @@ enum AppSettings {
         static let sleepTimerMinutes = "sleep_timer_minutes"
         static let sleepUntilEnd = "sleep_until_end"
         static let ttsPreviewText = "tts_preview_text"
-        static let ttsMirrorBaseUrl = "tts_mirror_base_url"
         static let subtitleFontSize = "subtitle_font_size"
     }
 
@@ -75,11 +74,10 @@ enum AppSettings {
         set { defaults.set(newValue, forKey: Key.ttsPreviewText) }
     }
 
-    /// User-configured base URL for TTS model mirrors. Empty by default; when
-    /// empty the mirror download option is unavailable.
-    static var ttsMirrorBaseUrl: String {
-        get { defaults.string(forKey: Key.ttsMirrorBaseUrl) ?? "" }
-        set { defaults.set(newValue, forKey: Key.ttsMirrorBaseUrl) }
+    /// Older builds allowed a user-configured mirror root. Mirrors are now
+    /// built into `BuiltInTtsModels`, so drop any leftover value.
+    static func removeLegacyMirrorSettings() {
+        defaults.removeObject(forKey: "tts_mirror_base_url")
     }
 
     /// User-adjusted subtitle font size (points). `nil` means the user never

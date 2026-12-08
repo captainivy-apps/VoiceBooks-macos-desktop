@@ -38,13 +38,12 @@
 
 - 内置 52 个 sherpa-onnx 模型，按 VITS / Matcha / Kokoro / Kitten 四类引擎组织
 - 语言筛选与分组：中文、中英双语、粤语、英文、德语、法语、西班牙语、葡萄牙语、俄语、韩语、越南语、泰语、土耳其语、波斯语、孟加拉语
-- 模型下载：官方 GitHub Release 直连，或配置自建镜像加速；显示下载进度，失败可重试
+- 模型下载：每个模型提供「源站下载」与「国内镜像」两种下载源；国内镜像走国内可访问的 GitHub 加速代理并自动按优先级重试，显示下载进度，失败可重试
 - 中断恢复：启动时自动清理未完成的下载并标记为失败
 - 已下载模型支持试听、删除、设为默认
 - 多音色模型支持选择 speaker（0 起始，超过 10 个音色时改为数字输入）
 - 试听会记录基准数据：合成耗时、音频时长、RTF、采样率
 - 「选为默认」采用草稿机制，点击底部「确认应用」后才加载并切换引擎；切换期间会暂停播放、屏蔽设置操作
-- 可设置模型镜像根地址，留空则仅使用官方源
 
 ### 启动与异常恢复
 
@@ -69,7 +68,7 @@
 # 开发运行：Xcode 打开工程，选择 VoiceBooks scheme 后运行
 open VoiceBooks.xcodeproj
 
-# 单元测试（61 个 XCTest）
+# 单元测试（63 个 XCTest）
 xcodebuild -project VoiceBooks.xcodeproj -scheme VoiceBooks \
   -destination 'platform=macOS' test
 
@@ -88,7 +87,7 @@ bash scripts/build-universal.sh
 1. 打开「设置 → TTS 引擎管理」，下载任意模型并「选为默认」，再点击底部「确认应用」。
 2. 回到书库，点击 `+` 选择本地 EPUB，或粘贴 EPUB 直链导入。
 3. 导入完成后点击「开始播放」；播放页可切换字幕、调节字号、倍速和睡眠定时。
-4. 若下载缓慢，可在「设置 → TTS 引擎管理 → 模型镜像地址」填入自建镜像根地址。
+4. 若源站下载缓慢，可在模型卡片上点击「国内镜像」；应用会自动依次尝试多个国内加速代理。
 
 未下载任何模型时无法播放，应用会提示前往设置下载。
 
@@ -117,35 +116,12 @@ bash scripts/build-universal.sh
 
 下载机制：
 
-- 官方源：`https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/<modelId>.tar.bz2`
+- 源站：`https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/<modelId>.tar.bz2`
 - Matcha 声码器：`https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-16khz-univ.onnx`
-- 镜像源：应用将下载 `<镜像根地址>/<modelId>.tar.bz2`；附属文件按文件名平铺在镜像根目录下
+- 国内镜像：在源站地址前拼接国内可访问的 GitHub 加速代理前缀（`gh-proxy.com` / `gh-proxy.org` 及其 HK、EdgeOne 节点），按顺序自动重试；Matcha 声码器等附属资源同样提供镜像地址
+- 镜像前缀集中定义在 `BuiltInTtsModels.mirrorPrefixes`，代理失效时只需增删该列表，所有内置模型自动生效
 - 下载后使用系统 `tar -xjf` 解包到 `data/tts_models/<modelId>/`，并校验模型文件布局
 - 下载失败或文件不完整会清理临时目录并标记状态，避免半成品占位
-
-### 模型镜像脚本
-
-`scripts/tts-model-mirror.sh` 会解析 Swift 模型目录，下载全部模型（含声码器）并通过 `rsync` 同步到自建服务器：
-
-```bash
-# 查看将要同步的文件
-scripts/tts-model-mirror.sh --list
-
-# 下载到本地缓存并上传到镜像服务器
-scripts/tts-model-mirror.sh \
-  -H es.galaxyrover.com -u root \
-  -d /root/src.galaxyrover.com/statics/mirrors
-
-# 其他选项
-#   -c <path>        本地缓存目录（默认 build/tts-mirror-cache）
-#   -f <regex>       只处理匹配的模型文件
-#   --download-only  仅下载
-#   --upload-only    仅上传
-#   --force          已存在也重新下载
-#   --dry-run        只演示 rsync，不实际传输
-```
-
-前置条件：已配置 SSH 公钥免密登录（`ssh-copy-id <user>@<host>`），并安装 `curl`、`rsync`、`ssh`、`python3`。
 
 ## 技术栈与架构
 
@@ -228,19 +204,19 @@ VoiceBooks/
 Support/                        # Info.plist / VoiceBooks.entitlements
 VoiceBooksTests/                # XCTest 单元测试
 scripts/                        # build-universal.sh / render-appicon.sh /
-                                # tts-model-mirror.sh / appicon/AppIcon.svg
+                                # appicon/AppIcon.svg
 .github/workflows/              # build-macos.yml：测试 + Universal 打包 + artifact
 ```
 
 ## 测试与持续集成
 
-`VoiceBooksTests` 共 61 个测试，覆盖：
+`VoiceBooksTests` 共 63 个测试，覆盖：
 
 - 分句规则：中文标点、小数不误切、Emoji / 混合文本、UTF-8 字节偏移、120 字预览上限、大文本性能
 - 播放逻辑：播放头等待超时策略、句内位置边界与容差、暂停 / 恢复竞态保护
 - 音频增益：目标 RMS 归一化、短块复用增益、静音块、尾部静音、峰值限制
 - 文本处理：中文 / 英文 / 双语模型文本适配、长文本切块
-- 模型目录：无 int8 残留、Matcha 声码器校验、镜像附属文件 URL
+- 模型目录：无 int8 残留、Matcha 声码器校验、源站与国内镜像地址生成
 - 工具：MD5 已知向量、URL 校验与文件名解析、进度格式化
 
 CI（`.github/workflows/build-macos.yml`）在推送 `v*` 标签或手动触发时：

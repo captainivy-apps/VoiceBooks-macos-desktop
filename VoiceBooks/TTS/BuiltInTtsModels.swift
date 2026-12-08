@@ -5,6 +5,15 @@ enum BuiltInTtsModels {
     static let baseUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
     static let vocoderBaseUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models"
 
+    /// 国内可访问的 GitHub 加速代理前缀（gh-proxy 开源项目），按优先级依次尝试。
+    /// 代理失效时只需增删此列表，所有内置模型自动生效。
+    static let mirrorPrefixes = [
+        "https://gh-proxy.com/",
+        "https://gh-proxy.org/",
+        "https://hk.gh-proxy.org/",
+        "https://edgeone.gh-proxy.org/",
+    ]
+
     static let models: [TtsModelInfo] = [
         entry("vits-melo-tts-zh_en", "中英双语 MeloTTS", "zh+en", 163000000, 1, "vits", .vits),
         entry("matcha-icefall-zh-en", "中英双语 Matcha（CPU 优化）", "zh+en", 126000000, 1, "matcha", .matcha,
@@ -72,6 +81,32 @@ enum BuiltInTtsModels {
     }
 
     static func info(for id: String) -> TtsModelInfo? { models.first { $0.id == id } }
+
+    /// 模型整包（`.tar.bz2`）的国内镜像下载地址，按优先级排序。
+    /// 模型不存在时返回空列表；源站地址始终使用 `TtsModelInfo.downloadUrl`。
+    static func mirrorUrls(for modelId: String) -> [String] {
+        guard let info = info(for: modelId) else { return [] }
+        return mirrorUrls(from: info.downloadUrl)
+    }
+
+    /// 模型附属独立资源（如 Matcha 声码器）的国内镜像下载地址，按优先级排序。
+    static func mirrorUrls(for aux: TtsAuxiliaryFile) -> [String] {
+        mirrorUrls(from: aux.url)
+    }
+
+    /// 文件型模型（逐文件下载）的国内镜像根地址，按优先级排序。
+    static func mirrorFileBaseUrls(for modelId: String) -> [String] {
+        guard let info = info(for: modelId),
+              let base = info.fileBaseUrl,
+              !info.files.isEmpty else { return [] }
+        return mirrorPrefixes.map { "\($0)\(base)" }
+    }
+
+    /// 在源站地址前拼接国内加速代理前缀。
+    static func mirrorUrls(from sourceUrl: String) -> [String] {
+        guard !sourceUrl.isEmpty else { return [] }
+        return mirrorPrefixes.map { "\($0)\(sourceUrl)" }
+    }
 
     private static func entry(_ id: String, _ name: String, _ language: String, _ size: Int64,
         _ speakers: Int, _ type: String, _ family: TtsModelFamily,

@@ -65,6 +65,7 @@ final class AppServices: ObservableObject {
         }
 
         AppSettings.clearSleepTimer()
+        AppSettings.removeLegacyMirrorSettings()
 
         Task { [weak self] in
             guard let self else { return }
